@@ -1,4 +1,4 @@
-// Letter Rush: serves the page, keeps every room in sync and saves the results.
+// Letter Rush: serves the page and runs the rooms of the 4 words game. The main game is in quiz.js.
 import { DurableObject } from "cloudflare:workers";
 import page from "./index.html";
 import adminPage from "./admin.html";
@@ -7,6 +7,8 @@ import nextAdmin from "./nextadmin.html";
 import nextPage from "./next.html"; // a preview of the new look, removed when it is done
 import qrCode from "./qr.txt"; // draws QR codes: github.com/kazuhikoarase/qrcode-generator, MIT licence
 export { Stats } from "./stats.js";
+export { Quiz } from "./quiz.js";
+import { isReal } from "./words.js";
 import { CATS, cleanName, scoreRound, sha } from "./stats.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -69,10 +71,10 @@ async function admin(req, env, url) {
   if (!me) return json({ error: "login" }, 401);
 
   if (req.method === "GET") {
-    if (path === "data") return json(await db.overview());
+    if (path === "history") return json(await db.history(Number(url.searchParams.get("before")) || 0));
+    if (path === "data") return json(await db.data());
     if (path === "devices") return json({ devices: await db.devices(me) });
     if (path === "game") return json(await db.game(url.searchParams.get("id") || ""));
-    if (path === "player") return json(await db.player(url.searchParams.get("key") || ""));
     if (path === "csv") return new Response(await db.csv(), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="letter-rush-data.csv"', "cache-control": "no-store" } });
   }
   if (req.method === "POST") {
@@ -81,6 +83,21 @@ async function admin(req, env, url) {
     if (path === "delete") { const b = await small(req); return json(await db.remove(b?.kind, String(b?.id || ""))); }
   }
   return json({ error: "not found" }, 404);
+}
+
+// Which of the 4 words are on the lists of real words
+const knownWords = (answers) => Object.fromEntries(CATS.map((c) => [c, isReal(c, answers[c])]));
+
+async function newQuiz(req, env) {
+  const id = await idOf(req.headers.get("x-key")), b = await small(req);
+  if (!id || !b) return json({ error: "bad" }, 400);
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0 or 1
+  for (let i = 0; i < 6; i++) {
+    const code = [...crypto.getRandomValues(new Uint8Array(4))].map((n) => abc[n % abc.length]).join("");
+    const r = await env.QUIZ.get(env.QUIZ.idFromName(code)).create(code, id, b);
+    if (r.ok) return json({ code });
+  }
+  return json({ error: "busy" }, 503);
 }
 
 export default {
@@ -97,12 +114,21 @@ export default {
       if (!id || !b || !/^[A-Z]$/.test(b.letter)) return json({ error: "bad" }, 400);
       const answers = {};
       for (const c of CATS) answers[c] = String(b.answers?.[c] || "").slice(0, 40);
-      await stats(env).solo(id, cleanName(b.name), b.letter, answers, Math.max(1, Math.min(999, Number(b.round) | 0)), String(b.game || "").replace(/[^0-9a-z]/gi, "").slice(0, 16));
-      return json({ ok: true });
+      const known = knownWords(answers);
+      await stats(env).solo(id, cleanName(b.name), b.letter, answers, Math.max(1, Math.min(999, Number(b.round) | 0)), String(b.game || "").replace(/[^0-9a-z]/gi, "").slice(0, 16), known);
+      return json({ ok: true, known });
     }
     if (url.pathname === "/api/hello") {
       const id = await idOf(req.headers.get("x-key"));
       return id ? json({ id }) : json({ error: "key" }, 400);
+    }
+    if (url.pathname === "/api/quiz/new" && req.method === "POST") return newQuiz(req, env);
+    const quiz = url.pathname.match(/^\/api\/quiz\/([A-Z0-9]{4})(\/[a-z]+)?$/);
+    if (quiz) {
+      // The room only trusts the id that is worked out here
+      const go = new Request(req), id = await idOf(req.headers.get("x-key"));
+      go.headers.delete("x-id"); if (id) go.headers.set("x-id", id);
+      return env.QUIZ.get(env.QUIZ.idFromName(quiz[1])).fetch(go);
     }
     const m = url.pathname.match(/^\/api\/room\/([A-Z0-9]{4})(\/live)?$/);
     if (m) return env.ROOM.get(env.ROOM.idFromName(m[1])).fetch(req);
@@ -190,7 +216,7 @@ export class Room extends DurableObject {
     if (sub && r.players[id] && (r.status === "playing" || r.status === "results") && !r.submissions[id]) {
       const answers = {};
       for (const c of ["name", "place", "plant", "animal"]) answers[c] = String(sub.answers?.[c] || "").slice(0, 40);
-      r.submissions[id] = { answers, submittedAt: Date.now() };
+      r.submissions[id] = { answers, known: knownWords(answers), submittedAt: Date.now() };
       if (body.status === "results" && r.status === "playing") {
         r.status = "results";
         r.stoppedBy = `✋ ${r.players[id].name} stopped the round!`;

@@ -13,7 +13,8 @@ export async function sha(text) {
 export function scoreRound(room) {
   const ids = Object.keys(room.players || {}), letter = room.letter.toLowerCase(), count = {};
   const word = (id, c) => room.submissions?.[id]?.answers?.[c] || "";
-  const good = (id, c) => room.overrides?.[`${id}_${c}`] !== false && clean(word(id, c)).startsWith(letter);
+  // A word counts when it is on the list of real words, or when the teacher accepted it
+  const good = (id, c) => !!clean(word(id, c)) && clean(word(id, c)).startsWith(letter) && (room.overrides?.[`${id}_${c}`] ?? room.submissions[id].known?.[c] ?? true);
   for (const id of ids) for (const c of CATS) if (good(id, c)) { const k = c + ":" + clean(word(id, c)); count[k] = (count[k] || 0) + 1; }
   return ids.map((id) => {
     const words = CATS.map((c) => word(id, c)), pts = CATS.map((c) => (good(id, c) ? (count[c + ":" + clean(word(id, c))] > 1 ? 5 : 10) : 0));
@@ -32,6 +33,8 @@ export class Stats extends DurableObject {
         w0 TEXT, w1 TEXT, w2 TEXT, w3 TEXT, p0 INTEGER, p1 INTEGER, p2 INTEGER, p3 INTEGER, total INTEGER, stopped TEXT, PRIMARY KEY (game, round, player)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS devices (hash TEXT PRIMARY KEY, label TEXT, added INTEGER, last INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, until INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS qgames (id TEXT PRIMARY KEY, at INTEGER, level TEXT, solo INTEGER, host TEXT, count INTEGER, players TEXT, questions TEXT) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS qgames_at ON qgames (at);
       DROP TABLE IF EXISTS sessions;
       CREATE TABLE IF NOT EXISTS tries (ip TEXT PRIMARY KEY, n INTEGER, until INTEGER) WITHOUT ROWID;`);
   }
@@ -50,11 +53,11 @@ export class Stats extends DurableObject {
           game.id, info.round, r.id, clean(r.name), r.name, info.letter, at, ...r.words, ...r.pts, r.total, info.stoppedBy);
     });
   }
-  solo(id, name, letter, answers, round, game) {
+  solo(id, name, letter, answers, round, game, known) {
     if (Date.now() - (this.lastSolo.get(id) || 0) < 2000) return; // no flooding
     if (this.lastSolo.size > 5000) this.lastSolo.clear();
     this.lastSolo.set(id, Date.now());
-    const rows = scoreRound({ players: { [id]: { name } }, submissions: { [id]: { answers } }, letter });
+    const rows = scoreRound({ players: { [id]: { name } }, submissions: { [id]: { answers, known } }, letter });
     this.saveRound({ id: `solo-${id}-${game}`, code: "Solo", host: name, startedAt: Date.now(), finished: true }, { round, letter, stoppedBy: "" }, rows, 1);
   }
 
@@ -108,36 +111,77 @@ export class Stats extends DurableObject {
     return { token };
   }
 
+  // ---- the main game ----
+  saveQuiz(g) {
+    if (this.all("SELECT COUNT(*) n FROM qgames")[0].n > 30000) return;
+    this.sql.exec(`INSERT INTO qgames VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET players=excluded.players, questions=excluded.questions`,
+      g.id, g.at, g.level, g.solo ? 1 : 0, g.host, g.count, JSON.stringify(g.players), JSON.stringify(g.questions));
+  }
+
   // ---- admin data ----
-  overview() {
-    const words = CATS.map((c, i) => `SELECT '${c}' cat, lower(trim(w${i})) word, p${i} pts FROM plays WHERE w${i}<>''`).join(" UNION ALL ");
-    const day = "date(at/1000 + 7200, 'unixepoch')"; // Israel winter time
+  // Both games together, newest first, 60 at a time
+  history(before) {
+    const until = before || Date.now() + 1e9, size = 60;
+    const quiz = this.all("SELECT * FROM qgames WHERE at<? ORDER BY at DESC LIMIT ?", until, size).map((g) => ({ id: g.id, at: g.at, level: g.level, solo: !!g.solo, host: g.host, asked: JSON.parse(g.questions).length,
+      players: JSON.parse(g.players).map((p) => ({ name: p.name, score: p.score, right: p.answers.filter((a) => a.ok).length })).sort((a, b) => b.score - a.score) }));
+    const old = this.all("SELECT * FROM games WHERE started<? ORDER BY started DESC LIMIT ?", until, size).map((g) => {
+      const players = this.all("SELECT MAX(name) name, SUM(total) score, COUNT(*) rounds FROM plays WHERE game=? GROUP BY player ORDER BY score DESC", g.id);
+      return { id: g.id, at: g.started, level: "words", solo: !!g.solo, host: g.host, asked: Math.max(0, ...players.map((p) => p.rounds)), players };
+    });
+    const games = [...quiz, ...old].sort((a, b) => b.at - a.at).slice(0, size);
+    return { games, more: games.length === size ? games.at(-1).at : 0 };
+  }
+  // The answers of one game
+  game(id) {
+    const g = this.all("SELECT * FROM qgames WHERE id=?", id)[0];
+    if (g) return { game: { ...g, solo: !!g.solo, players: JSON.parse(g.players), questions: JSON.parse(g.questions) } };
+    const old = this.all("SELECT * FROM games WHERE id=?", id)[0];
+    return old ? { game: { id, at: old.started, level: "words", solo: !!old.solo, host: old.host }, plays: this.all("SELECT * FROM plays WHERE game=? ORDER BY round, total DESC", id) } : { game: null };
+  }
+  // The questions most people get wrong, and one line for each player
+  data() {
+    const q = new Map(), who = new Map();
+    for (const g of this.all("SELECT level, players, questions FROM qgames ORDER BY at DESC LIMIT 1500")) {
+      const questions = JSON.parse(g.questions);
+      for (const p of JSON.parse(g.players)) {
+        const k = clean(p.name), w = who.get(k) || { name: p.name, games: 0, right: 0, asked: 0, levels: {} };
+        w.games++; w.levels[g.level] = (w.levels[g.level] || 0) + 1; who.set(k, w);
+        p.answers.forEach((a, i) => {
+          if (a.away) return; // joined later
+          const [, word, clue] = questions[i], id = g.level + word, x = q.get(id) || { level: g.level, word, clue, asked: 0, wrong: 0 };
+          x.asked++; w.asked++; if (a.ok) w.right++; else x.wrong++;
+          q.set(id, x);
+        });
+      }
+    }
     return {
-      totals: this.all(`SELECT COUNT(DISTINCT game) games, COUNT(DISTINCT key) players, COUNT(DISTINCT game||'/'||round) rounds,
-        COALESCE(SUM((w0<>'')+(w1<>'')+(w2<>'')+(w3<>'')),0) words, COALESCE(SUM((p0>0)+(p1>0)+(p2>0)+(p3>0)),0) good, COALESCE(SUM(total),0) points FROM plays`)[0],
-      players: this.all(`SELECT key, MAX(name) name, COUNT(DISTINCT game) games, COUNT(*) rounds, SUM(total) points, ROUND(AVG(total),1) avg, MAX(total) best, MAX(at) last,
-        SUM((p0>0)+(p1>0)+(p2>0)+(p3>0)) good FROM plays GROUP BY key ORDER BY points DESC LIMIT 500`),
-      games: this.all(`SELECT g.*, COUNT(DISTINCT p.round) rounds, COUNT(DISTINCT p.player) players FROM games g LEFT JOIN plays p ON p.game=g.id GROUP BY g.id ORDER BY g.last DESC LIMIT 200`),
-      words: this.all(`SELECT cat, word, COUNT(*) n, SUM(pts>0) good FROM (${words}) GROUP BY cat, word ORDER BY n DESC, word LIMIT 300`),
-      letters: this.all(`SELECT letter, COUNT(*) n, ROUND(AVG(total),1) avg FROM plays GROUP BY letter ORDER BY letter`),
-      cats: this.all(`SELECT ROUND(AVG(p0>0)*100) name, ROUND(AVG(p1>0)*100) place, ROUND(AVG(p2>0)*100) plant, ROUND(AVG(p3>0)*100) animal FROM plays`)[0],
-      days: this.all(`SELECT ${day} day, COUNT(DISTINCT game) games, COUNT(DISTINCT key) players, ROUND(AVG(total),1) avg FROM plays GROUP BY day ORDER BY day DESC LIMIT 30`),
+      missed: [...q.values()].filter((x) => x.wrong).sort((a, b) => b.wrong - a.wrong || b.wrong / b.asked - a.wrong / a.asked).slice(0, 10),
+      players: [...who.entries()].map(([key, w]) => ({ key, name: w.name, games: w.games, right: w.asked ? Math.round((w.right / w.asked) * 100) : 0, level: Object.entries(w.levels).sort((a, b) => b[1] - a[1])[0][0] }))
+        .sort((a, b) => b.games - a.games || b.right - a.right).slice(0, 300),
     };
   }
-  game(id) { return { game: this.all("SELECT * FROM games WHERE id=?", id)[0] || null, plays: this.all("SELECT * FROM plays WHERE game=? ORDER BY round, total DESC", id) }; }
-  player(key) { return { plays: this.all("SELECT * FROM plays WHERE key=? ORDER BY at DESC LIMIT 300", key) }; }
   csv() {
     const q = (v) => { v = String(v ?? ""); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
-    const rows = this.all("SELECT p.*, g.code FROM plays p LEFT JOIN games g ON g.id=p.game ORDER BY at DESC LIMIT 50000");
-    return "\ufeff" + [["Time (UTC)", "Room", "Round", "Letter", "Player", "Name", "Place", "Plant", "Animal", "Name pts", "Place pts", "Plant pts", "Animal pts", "Total"],
-      ...rows.map((r) => [new Date(r.at).toISOString().slice(0, 16).replace("T", " "), r.code, r.round, r.letter, r.name, r.w0, r.w1, r.w2, r.w3, r.p0, r.p1, r.p2, r.p3, r.total])]
-      .map((r) => r.map(q).join(",")).join("\r\n");
+    const time = (t) => new Date(t).toISOString().slice(0, 16).replace("T", " "), rows = [];
+    for (const g of this.all("SELECT * FROM qgames ORDER BY at DESC LIMIT 1500")) {
+      const questions = JSON.parse(g.questions);
+      for (const p of JSON.parse(g.players)) p.answers.forEach((a, i) => a.away || rows.push([time(g.at), g.level, g.solo ? "alone" : "class", p.name, questions[i][2], questions[i][1], a.ok ? "right" : "wrong", a.wrong.join(" "), a.pts]));
+    }
+    for (const r of this.all("SELECT p.*, g.solo FROM plays p LEFT JOIN games g ON g.id=p.game ORDER BY at DESC LIMIT 20000"))
+      CATS.forEach((c, i) => rows.push([time(r.at), "4 words", r.solo ? "alone" : "class", r.name, `${c} with ${r.letter}`, "", r["p" + i] ? "right" : "wrong", r["w" + i], r["p" + i]]));
+    return "\ufeff" + [["Time (UTC)", "Level", "Class or alone", "Player", "Question", "Answer", "Right or wrong", "What they wrote", "Points"], ...rows].map((r) => r.map(q).join(",")).join("\r\n");
   }
   remove(kind, id) {
     this.ctx.storage.transactionSync(() => {
-      if (kind === "game") { this.sql.exec("DELETE FROM plays WHERE game=?", id); this.sql.exec("DELETE FROM games WHERE id=?", id); }
-      else if (kind === "player") this.sql.exec("DELETE FROM plays WHERE key=?", id);
-      else if (kind === "all") { this.sql.exec("DELETE FROM plays"); this.sql.exec("DELETE FROM games"); }
+      if (kind === "game") for (const t of ["qgames WHERE id=?", "plays WHERE game=?", "games WHERE id=?"]) this.sql.exec("DELETE FROM " + t, id);
+      else if (kind === "player") {
+        this.sql.exec("DELETE FROM plays WHERE key=?", id);
+        for (const g of this.all("SELECT id, players FROM qgames")) {
+          const all = JSON.parse(g.players), left = all.filter((p) => clean(p.name) !== id);
+          if (!left.length) this.sql.exec("DELETE FROM qgames WHERE id=?", g.id);
+          else if (left.length < all.length) this.sql.exec("UPDATE qgames SET players=? WHERE id=?", JSON.stringify(left), g.id);
+        }
+      } else if (kind === "all") for (const t of ["qgames", "plays", "games"]) this.sql.exec("DELETE FROM " + t);
       this.sql.exec("DELETE FROM games WHERE id NOT IN (SELECT game FROM plays)");
     });
     return { ok: true };
