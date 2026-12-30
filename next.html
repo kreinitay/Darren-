@@ -229,6 +229,14 @@ button.wd:hover{background:#e9e0f5}
 .mine>div{background:rgba(255,255,255,.12);border-radius:1rem;padding:.6rem 1rem;display:grid;grid-template-columns:1fr auto;gap:0 1rem;font-size:1.05rem}.mine b{font-size:1.25rem;font-weight:800}.mine span{font-weight:700}.mine div p{grid-column:1/-1}
 .tag{text-wrap:balance}
 .wait p{text-wrap:balance}@media(max-width:480px){.facts{gap:1.1rem}.facts .big{font-size:1.4rem}}
+.endw{display:none;font-size:1.05rem;min-height:2.6rem;padding:.55rem 1rem .7rem;align-self:center}.wall .endw{display:inline-flex}
+.startrow{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1.2rem}.startrow .tog{margin:0}.startrow .btn{flex:1 1 13rem}
+@media(min-width:900px){#quiz-setup .lv{grid-template-columns:repeat(4,1fr);gap:.45rem;margin-top:0}#quiz-setup .lv b{font-size:1.08rem}#quiz-setup .lv button{padding-inline:.1rem}
+.codebox{align-self:start}.codebox .code{font-size:min(11vw,9rem,19vh)}.qr{width:min(23vw,44vh)}
+.word{--w:min(5rem,10.5vh,calc((min(100vw,74rem) - 4.4rem - var(--gap)*(var(--n) - 1))/var(--n)));margin:.5rem 0 .3rem}.ans{padding:.7rem 1rem .8rem;margin-bottom:.7rem}.ans #a-head{font-size:min(3rem,6vh)}.he{font-size:min(2rem,4.4vh)}.aclue{font-size:min(1.4rem,3.2vh)}
+.board{margin-bottom:.8rem}.board.twocol{gap:.4rem 1rem}.board>div{padding:.3rem .95rem}
+.wall .barrow{align-items:center!important}.wall .bar .t{font-size:clamp(3.4rem,9.5vh,6.5rem)!important;margin-top:-.5rem}body[data-view=quiz] main,body[data-view=answer] main{padding-top:0}
+.wall .clue{margin-bottom:min(1rem,2vh);padding-block:min(1.8rem,3vh)}.wall .hole{height:calc(var(--w)*1.22)}.wall .say{min-height:min(1.2rem,2vh)}}
 </style>
 </head>
 <body data-view="home">
@@ -328,8 +336,8 @@ button.wd:hover{background:#e9e0f5}
       <div class="side">
         <div class="panel" id="quiz-setup">
           <div data-setup="host"></div>
-          <label class="tog"><input type="checkbox" id="host-plays" onchange="hostSet({ play: this.checked })"><span>I play too</span></label>
-          <button id="quiz-start-btn" class="btn g xl full" onclick="act('start')">Start the game</button>
+          <div class="startrow"><label class="tog"><input type="checkbox" id="host-plays" onchange="hostSet({ play: this.checked })"><span>I play too</span></label>
+          <button id="quiz-start-btn" class="btn g xl" onclick="act('start')">Start the game</button></div>
         </div>
         <div class="panel" id="words-setup">
           <div class="pick"><span id="host-letter"></span><div class="btns">
@@ -370,7 +378,7 @@ button.wd:hover{background:#e9e0f5}
 
   <!-- the main game: the clue, the boxes and the letters -->
   <section id="view-quiz" hidden>
-    <div class="bar"><div class="barrow"><span class="big" id="q-no"></span><span class="big sc" id="q-score"></span><span class="t" data-t></span></div><div class="time" data-time></div></div>
+    <div class="bar"><div class="barrow"><span class="big" id="q-no"></span><span class="big sc" id="q-score"></span><button class="btn k endw" onclick="act('end')">End</button><span class="t" data-t></span></div><div class="time" data-time></div></div>
     <p class="clue" id="q-clue"></p>
     <div class="slots" id="q-slots"></div>
     <div class="say" id="q-say" role="status"></div>
@@ -1011,6 +1019,7 @@ function renderQuiz(room, before) {
   }
   if (room.status === 'question') {
     if (Q.key !== key) { Q.key = key; ask(room); }
+    if (!room.players[state.myId]) $('q-score').textContent = `${players.filter(([, p]) => p.done).length} of ${players.length} done`;
     if (state.mode === 'host') drawCrew($('q-crew'), players, Object.fromEntries(players.filter(([, p]) => p.done)));
   }
   if (room.status === 'reveal' && Q.key !== key + 'a') { Q.key = key + 'a'; showAnswer(room, before?.status === 'question'); }
@@ -1030,7 +1039,7 @@ function ask(room) {
   $('q-slots').innerHTML = Q.slots.map((_, k) => `<button type="button" class="hole" data-k="${k}" aria-label="Box ${k + 1}"${plays ? '' : ' disabled'}></button>`).join('');
   $('q-tray').innerHTML = [...q.letters].map((l, i) => `<button type="button" class="tile" data-i="${i}" aria-label="${l}"${plays ? '' : ' disabled'}>${ch(l, tileColor(i))}</button>`).join('');
   $('q-tools').hidden = !plays; $('q-crew').hidden = !host; $('q-hint').disabled = false;
-  $('q-end').hidden = state.mode === 'student'; $('q-end').textContent = state.mode === 'solo' ? 'Show me the answer' : 'End the question';
+  $('q-end').hidden = state.mode === 'student' || !plays; $('q-end').textContent = state.mode === 'solo' ? 'Show me the answer' : 'End the question';
   say(''); all('[data-time]').forEach((t) => { t.innerHTML = ch('?', 'purple', 'run'); });
   if (state.mode === 'solo') seen(room.level, q.id);
   showView('quiz');
