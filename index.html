@@ -629,7 +629,7 @@ window.goHomeConfirm = () => {
 window.goHomeDirect = () => {
   state.unsubscribeRoom?.(); state.unsubscribeRoom = null; stopTimer(); store.del('lr_last'); Q.key = '';
   Object.assign(state, { mode: 'home', roomCode: null, roomData: null });
-  $('header-room').hidden = true; $('reveal').hidden = $('stopped').hidden = true;
+  $('header-room').hidden = true; $('reveal').hidden = $('stopped').hidden = $('confetti').hidden = true;
   showView('home');
 };
 window.openJoinView = () => { $('join-code-input').value = ''; showView('join'); if (nameBox.get()) setTimeout(() => $('join-code-input').focus(), 80); };
