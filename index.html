@@ -179,8 +179,8 @@
     </form>
     <div id="ask-admin" class="hidden game-card animate-pop rounded-3xl p-6 sm:p-8 w-full max-w-sm text-center">
       <h2 class="font-display text-3xl text-slate-900 mb-1">Are you the admin?</h2>
-      <p class="text-slate-600 text-sm font-semibold mb-5">Do you want to open the admin page and see the data? You need the admin code.</p>
-      <a href="/admin" class="btn-3d btn-indigo block w-full py-3.5 rounded-2xl text-white font-display text-xl mb-3.5">Yes, open it</a>
+      <p id="ask-admin-text" class="text-slate-600 text-sm font-semibold mb-5"></p>
+      <button type="button" id="ask-admin-yes" onclick="openAdmin()" class="btn-3d btn-indigo w-full py-3.5 rounded-2xl text-white font-display text-xl mb-3.5">Yes, open it</button>
       <button type="button" onclick="closeAsk()" class="btn-3d btn-amber w-full py-3.5 rounded-2xl font-display text-xl">No, just play</button>
     </div>
   </div>
@@ -264,7 +264,7 @@
         <!-- Who is playing -->
         <div class="mt-6 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm font-bold text-slate-600">
           <button type="button" id="my-name-btn" onclick="askName()" class="hidden underline underline-offset-4 decoration-2 decoration-slate-300 py-1.5"></button>
-          <a id="admin-link" href="/admin" class="hidden underline underline-offset-4 decoration-2 decoration-slate-300 text-indigo-600 py-1.5">Admin page</a>
+          <button type="button" id="admin-link" onclick="askAdminAgain()" class="hidden underline underline-offset-4 decoration-2 decoration-slate-300 text-indigo-600 py-1.5">Admin page</button>
         </div>
 
         <!-- Connection Status -->
@@ -711,8 +711,24 @@
     };
     function askAdmin() {
       store.set('lr_asked', '1');
-      if (isAdminName(nameBox.get())) showAsk('admin'); else closeAsk();
+      if (!isAdminName(nameBox.get())) return closeAsk();
+      document.getElementById('ask-admin-text').textContent = 'Do you want to open the admin page and see the data?';
+      document.getElementById('ask-admin-yes').classList.remove('hidden');
+      showAsk('admin');
     }
+    // The first device that says yes becomes the admin's. After that only that device gets in.
+    window.openAdmin = async () => {
+      const text = document.getElementById('ask-admin-text'), yes = document.getElementById('ask-admin-yes');
+      yes.disabled = true;
+      try {
+        const r = await fetch('/api/admin/claim', { method: 'POST', headers: { 'x-admin': '1' } });
+        if (r.ok) { location.href = '/admin'; return; }
+        text.textContent = r.status === 409 ? 'The admin page is on another device. The admin can add this one from there, under Devices.' : "It didn't open. Try again.";
+        yes.classList.toggle('hidden', r.status === 409);
+      } catch { text.textContent = 'No connection. Try again.'; }
+      finally { yes.disabled = false; }
+    };
+    window.askAdminAgain = askAdmin;
     function startAsk() {
       showMyName();
       if (store.get('lr_last') && nameBox.get()) return;

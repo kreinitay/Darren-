@@ -34,6 +34,7 @@ h3{font-size:21px;margin-bottom:12px}
 .link{font:800 15px Nunito,sans-serif;color:#1643bd;background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-align:left}
 .bar{display:grid;grid-template-columns:76px 1fr 44px;gap:10px;align-items:center;margin:7px 0}.bar i{display:block;height:16px;border-radius:5px;background:var(--blue);min-width:3px}.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .w{display:inline-block;border-radius:8px;padding:2px 8px;margin:2px;background:#dcfbe9;color:#0a5c38}.w.half{background:#fff0c2;color:#6b4a00}.w.no{background:#ffe1e2;color:#9d1f26;text-decoration:line-through}
+.qr{width:220px;margin:4px 0 14px}.qr svg{display:block;width:100%;height:auto}
 .hide{display:none!important}
 @media(max-width:720px){.two{grid-template-columns:minmax(0,1fr);gap:0}.nums{grid-template-columns:repeat(3,1fr);row-gap:14px}.nums div:nth-child(4){border:0}.opt{display:none}.card{padding:15px}}
 </style>
@@ -42,40 +43,54 @@ h3{font-size:21px;margin-bottom:12px}
 <main>
   <section id="login" class="card hide">
     <h2>Admin page</h2>
-    <div class="mut" id="login-text">Type the admin code to see the data.</div>
-    <form id="form"><input id="code" type="password" autocomplete="current-password" aria-label="Admin code" placeholder="Admin code" required /><button class="btn sun">Open</button></form>
-    <p id="msg" role="alert"></p><a href="/" class="link">Back to the game</a>
+    <div class="mut" id="login-text"></div>
+    <form id="form" class="hide"><input id="code" type="password" autocomplete="current-password" aria-label="Backup code" placeholder="Backup code" required /><button class="btn sun">Open</button></form>
+    <p id="msg" role="alert"></p><a href="/" class="btn sun">To the game</a>
   </section>
   <div id="app" class="hide">
-    <header><h1>Letter Rush admin</h1><div class="row"><a class="btn" href="/">Game</a><button class="btn" data-do="refresh">Refresh</button><button class="btn" data-do="logout">Sign out</button></div></header>
+    <header><h1>Letter Rush admin</h1><div class="row"><a class="btn" href="/">Game</a><button class="btn" data-do="refresh">Refresh</button></div></header>
     <div class="row tabs" id="tabs"></div>
     <div id="view"></div>
   </div>
 </main>
+<script src="/qr.js"></script>
 <script>
 const $ = (i) => document.getElementById(i), CATS = ["name", "place", "plant", "animal"], TITLE = { name: "Name", place: "Place", plant: "Plant", animal: "Animal" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 const when = (t) => t ? new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-let data = null, tab = "Overview", detail = null;
+let devices = [], data = null, tab = "Overview", detail = null;
 async function api(path, body) {
   const r = await fetch("/api/admin/" + path, body === undefined ? {} : { method: "POST", headers: { "x-admin": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.error === "login") { showLogin(); throw 0; }
-  if (r.status === 503) { closed(); throw 0; }
   return { status: r.status, ...j };
 }
-function showLogin() { $("app").classList.add("hide"); $("login").classList.remove("hide"); $("code").focus(); }
-function closed() { showLogin(); $("form").classList.add("hide"); $("login-text").textContent = "The admin page is closed until the admin code is set in Cloudflare. The code needs at least 8 letters or numbers."; }
+async function showLogin() {
+  $("app").classList.add("hide"); $("login").classList.remove("hide");
+  let st = {}; try { st = await (await fetch("/api/admin/state")).json(); } catch {}
+  $("form").classList.toggle("hide", !(st.claimed && st.code));
+  $("login-text").textContent = st.claimed ? "This page opens only on the admin's own devices. To use this one, open the admin page on the admin's device and tap Devices, then Add a device." : "Go to the game, write the name Darren and say yes. That device becomes the admin's.";
+}
 $("form").onsubmit = async (e) => {
   e.preventDefault(); $("msg").textContent = "";
   try {
-    const r = await api("login", { code: $("code").value });
+    const r = await api("recover", { code: $("code").value });
     if (r.ok) { $("code").value = ""; return load(); }
-    $("msg").textContent = r.status === 429 ? `Too many wrong tries. Try again in ${r.minutes} minutes.` : r.error === "wrong" ? "That code is not right." : "It didn't work. Try again.";
-  } catch (x) { if (x) $("msg").textContent = "No connection. Try again."; }
+    $("msg").textContent = r.status === 429 ? `Too many wrong tries. Try again in ${r.minutes} minutes.` : "That code is not right.";
+  } catch { $("msg").textContent = "No connection. Try again."; }
 };
+// A link or QR code from the admin's device: /admin#add=...
+async function start() {
+  const key = location.hash.match(/^#add=([0-9a-f]{32})$/)?.[1];
+  if (key) {
+    history.replaceState(null, "", "/admin");
+    try { const r = await api("join", { key }); if (!r.ok) $("msg").textContent = "This link is used or too old. Make a new one on the admin's device."; } catch { $("msg").textContent = "No connection. Try again."; }
+  }
+  load();
+}
 async function load() {
   try { data = await api("data"); } catch (x) { if (x) { showLogin(); $("msg").textContent = "No connection. Try again."; } return; }
+  devices = (await api("devices")).devices || [];
   $("login").classList.add("hide"); $("app").classList.remove("hide"); draw();
 }
 const table = (head, rows, none) => rows.length ? `<div class="scroll"><table><thead><tr>${head.map(([t, c]) => `<th class="${c || ""}">${t}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>` : `<p class="mut">${none}</p>`;
@@ -96,6 +111,8 @@ const views = {
   Games: () => `<div class="card"><h3>Games</h3>${table([["When"], ["Room"], ["Host", "opt"], ["Players", "n"], ["Rounds", "n"]], data.games.map((g) =>
     `<tr><td><button class="link" data-game="${esc(g.id)}">${when(g.last)}</button></td><td>${esc(g.code)}</td><td class="opt">${esc(g.host)}</td><td class="n">${g.players}</td><td class="n">${g.rounds}</td></tr>`), "No games yet.")}</div>`,
   Words: () => `<div class="two">${CATS.map((c) => `<div class="card"><h3>${TITLE[c]}</h3>${table([["Word"], ["Used", "n"], ["Right", "n"]], data.words.filter((w) => w.cat === c).slice(0, 25).map((w) => `<tr><td>${esc(w.word)}</td><td class="n">${w.n}</td><td class="n">${w.good}</td></tr>`), "No words yet.")}</div>`).join("")}</div>`,
+  Devices: () => `<div class="card"><h3>Admin devices</h3>${table([["Device"], ["Added", "opt"], ["Last used"], ["", "n"]], devices.map((d) => `<tr><td>${esc(d.label)}${d.mine ? " <b>(this one)</b>" : ""}</td><td class="opt">${when(d.added)}</td><td>${when(d.last)}</td><td class="n">${d.mine ? "" : `<button class="link" data-drop="${esc(d.id)}" data-name="${esc(d.label)}">Remove</button>`}</td></tr>`), "")}</div>
+    <div class="card"><h3>Add a device</h3><p class="mut">Scan the code with the other phone, or open the link on the other computer. It works once, for 10 minutes. Show it only to someone who may see and delete all the data.</p><div id="add"><button class="btn sun" data-do="invite">Make a code</button></div></div>`,
   Data: () => `<div class="card"><h3>Your data</h3><p class="mut">Download everything as a table for Excel or Google Sheets, or delete it all.</p><div class="row"><a class="btn sun" href="/api/admin/csv">Download</a><button class="btn red" data-del="all" data-id="all" data-name="all the saved data">Delete everything</button></div></div>`,
 };
 function draw() {
@@ -123,11 +140,16 @@ document.addEventListener("click", async (e) => {
     if (d.game) await openGame(d.game);
     if (d.do === "back") { detail = null; draw(); }
     if (d.do === "refresh") { detail = null; await load(); }
-    if (d.do === "logout") { await api("logout", {}); showLogin(); }
+    if (d.do === "invite") {
+      const r = await api("invite", {}), link = location.origin + "/admin#add=" + r.key, q = qrcode(0, "M"); q.addData(link); q.make();
+      $("add").innerHTML = `<div class="qr">${q.createSvgTag({ cellSize: 5, margin: 10, scalable: true })}</div><button class="btn" data-copy="${link}">Copy the link</button>`;
+    }
+    if (d.copy) { await navigator.clipboard.writeText(d.copy).then(() => b.textContent = "Copied", () => prompt("Copy this link", d.copy)); }
+    if (d.drop && confirm(`Remove ${d.name}? It can't open the admin page any more.`)) { await api("drop", { id: d.drop }); await load(); }
     if (d.del && confirm(`Delete ${d.name}? You can't get it back.`)) { await api("delete", { kind: d.del, id: d.id }); detail = null; await load(); }
   } catch (x) { if (x) alert("No connection. Try again."); }
 });
-load();
+start();
 </script>
 </body>
 </html>

@@ -2,6 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import page from "./index.html";
 import adminPage from "./admin.html";
+import qrCode from "./qr.txt"; // draws QR codes: github.com/kazuhikoarase/qrcode-generator, MIT licence
 export { Stats } from "./stats.js";
 import { CATS, cleanName, scoreRound, sha } from "./stats.js";
 
@@ -25,34 +26,55 @@ async function small(req) {
   try { const b = JSON.parse(text); return b && typeof b === "object" ? b : null; } catch { return null; }
 }
 
-// Only the admin code opens these. The code is a Cloudflare secret, never in this repo.
-async function admin(req, env, url) {
-  const code = String(env.ADMIN_CODE || "").trim();
-  if (code.length < 8) return json({ error: "no code" }, 503);
-  const db = stats(env), codeHash = await sha("code:" + code), path = url.pathname.slice("/api/admin/".length);
-  const cookie = (v, age) => ({ "set-cookie": `lr_admin=${v}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}` });
-  const reply = (data, status, extra) => { const r = json(data, status); for (const [k, v] of Object.entries(extra || {})) r.headers.set(k, v); return r; };
-  // Another site can't set this header, so it can't act as the admin.
-  if (req.method === "POST" && req.headers.get("x-admin") !== "1") return json({ error: "header" }, 403);
+// "Chrome on Android" and so on, so the admin can tell the devices apart
+function deviceName(ua = "") {
+  const os = /iPad/.test(ua) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "Mac" : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux" : "a device";
+  const app = /Edg/.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /OPR/.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "Browser";
+  return `${app} on ${os}`;
+}
 
-  if (path === "login" && req.method === "POST") {
-    const ip = await sha("ip:" + (req.headers.get("cf-connecting-ip") || "local"));
-    const typed = await sha("code:" + String((await small(req))?.code || "").trim());
-    const res = await db.login(ip, typed === codeHash, codeHash);
-    if (res.wait) return json({ error: "wait", minutes: res.wait }, 429);
-    return res.token ? reply({ ok: true }, 200, cookie(res.token, 12 * 3600)) : json({ error: "wrong" }, 401);
-  }
+// The admin page has no code. It opens only on the admin's own devices:
+// the first one that says yes, and the ones added from there.
+async function admin(req, env, url) {
+  const db = stats(env), path = url.pathname.slice("/api/admin/".length), post = req.method === "POST";
+  const keep = (data, token) => { const r = json(data); r.headers.set("set-cookie", `lr_admin=${token}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=34560000`); return r; };
+  // Another site can't set this header, so it can't act as the admin.
+  if (post && req.headers.get("x-admin") !== "1") return json({ error: "header" }, 403);
   const token = (req.headers.get("cookie") || "").match(/(?:^|;\s*)lr_admin=([0-9a-f]{64})/)?.[1];
-  if (!token || !(await db.session(token, codeHash))) return json({ error: "login" }, 401);
+  const me = token ? await db.device(token) : null, label = deviceName(req.headers.get("user-agent") || "");
+  const code = String(env.ADMIN_CODE || "").trim(), codeOn = code.length >= 8;
+
+  if (path === "state" && !post) return json({ admin: !!me, claimed: await db.hasAdmin(), code: codeOn });
+  if (path === "claim" && post) {
+    if (me) return keep({ ok: true }, token);
+    const r = await db.claim(label);
+    return r.token ? keep({ ok: true, first: true }, r.token) : json({ error: "other device" }, 409);
+  }
+  if (path === "join" && post) {
+    const key = String((await small(req))?.key || "");
+    if (me) return keep({ ok: true }, token);
+    const r = /^[0-9a-f]{32}$/.test(key) ? await db.join(key, label) : {};
+    return r.token ? keep({ ok: true }, r.token) : json({ error: "old link" }, 410);
+  }
+  if (path === "recover" && post && codeOn) {
+    const ip = await sha("ip:" + (req.headers.get("cf-connecting-ip") || "local"));
+    const right = (await sha("code:" + String((await small(req))?.code || "").trim())) === (await sha("code:" + code));
+    const r = await db.recover(ip, right, label);
+    if (r.wait) return json({ error: "wait", minutes: r.wait }, 429);
+    return r.token ? keep({ ok: true }, r.token) : json({ error: "wrong" }, 401);
+  }
+  if (!me) return json({ error: "login" }, 401);
 
   if (req.method === "GET") {
     if (path === "data") return json(await db.overview());
+    if (path === "devices") return json({ devices: await db.devices(me) });
     if (path === "game") return json(await db.game(url.searchParams.get("id") || ""));
     if (path === "player") return json(await db.player(url.searchParams.get("key") || ""));
     if (path === "csv") return new Response(await db.csv(), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="letter-rush-data.csv"', "cache-control": "no-store" } });
   }
   if (req.method === "POST") {
-    if (path === "logout") { await db.logout(token); return reply({ ok: true }, 200, cookie("", 0)); }
+    if (path === "invite") return json(await db.invite());
+    if (path === "drop") return json(await db.dropDevice(String((await small(req))?.id || ""), me));
     if (path === "delete") { const b = await small(req); return json(await db.remove(b?.kind, String(b?.id || ""))); }
   }
   return json({ error: "not found" }, 404);
@@ -63,6 +85,7 @@ export default {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/admin/")) return admin(req, env, url);
     if (/^\/admin\/?$/.test(url.pathname)) return html(adminPage, { "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
+    if (url.pathname === "/qr.js") return new Response(qrCode, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" } });
     if (url.pathname === "/api/solo" && req.method === "POST") {
       const id = await idOf(req.headers.get("x-key")), b = await small(req);
       if (!id || !b || !/^[A-Z]$/.test(b.letter)) return json({ error: "bad" }, 400);

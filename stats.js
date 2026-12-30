@@ -30,7 +30,9 @@ export class Stats extends DurableObject {
       CREATE TABLE IF NOT EXISTS games (id TEXT PRIMARY KEY, code TEXT, host TEXT, started INTEGER, last INTEGER, finished INTEGER, solo INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS plays (game TEXT, round INTEGER, player TEXT, key TEXT, name TEXT, letter TEXT, at INTEGER,
         w0 TEXT, w1 TEXT, w2 TEXT, w3 TEXT, p0 INTEGER, p1 INTEGER, p2 INTEGER, p3 INTEGER, total INTEGER, stopped TEXT, PRIMARY KEY (game, round, player)) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, code TEXT, until INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS devices (hash TEXT PRIMARY KEY, label TEXT, added INTEGER, last INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, until INTEGER) WITHOUT ROWID;
+      DROP TABLE IF EXISTS sessions;
       CREATE TABLE IF NOT EXISTS tries (ip TEXT PRIMARY KEY, n INTEGER, until INTEGER) WITHOUT ROWID;`);
   }
   all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
@@ -56,8 +58,44 @@ export class Stats extends DurableObject {
     this.saveRound({ id: `solo-${id}-${game}`, code: "Solo", host: name, startedAt: Date.now(), finished: true }, { round, letter, stoppedBy: "" }, rows, 1);
   }
 
-  // ---- admin sign-in ----
-  async login(ip, right, code) {
+  // ---- admin devices ----
+  // The first device that says "I'm the admin" gets a long random key. Only its hash is kept here.
+  newKey(bytes) { return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+  hasAdmin() { return this.all("SELECT 1 FROM devices LIMIT 1").length > 0; }
+  async claim(label) {
+    const token = this.newKey(32), hash = await sha(token);
+    // From here to the insert nothing else can run, so two devices can't both be first.
+    if (this.hasAdmin()) return {};
+    this.sql.exec("INSERT INTO devices VALUES (?,?,?,?)", hash, label, Date.now(), Date.now());
+    return { token };
+  }
+  async invite() {
+    const key = this.newKey(16), hash = await sha(key), now = Date.now();
+    this.sql.exec("DELETE FROM invites"); // only the newest link works
+    this.sql.exec("INSERT INTO invites VALUES (?,?)", hash, now + 10 * 60000);
+    return { key, minutes: 10 };
+  }
+  async join(key, label) {
+    const hash = await sha(key), token = this.newKey(32), tokenHash = await sha(token);
+    if (!this.all("DELETE FROM invites WHERE hash=? AND until>? RETURNING hash", hash, Date.now()).length) return {};
+    this.sql.exec("INSERT INTO devices VALUES (?,?,?,?)", tokenHash, label, Date.now(), Date.now());
+    return { token };
+  }
+  async device(token) {
+    const d = this.all("SELECT * FROM devices WHERE hash=?", await sha(token))[0];
+    if (d && Date.now() - d.last > 3600000) this.sql.exec("UPDATE devices SET last=? WHERE hash=?", Date.now(), d.hash);
+    return d ? d.hash : null;
+  }
+  devices(mine) { return this.all("SELECT * FROM devices ORDER BY added").map((d) => ({ id: d.hash.slice(0, 16), label: d.label, added: d.added, last: d.last, mine: d.hash === mine })); }
+  dropDevice(id, mine) {
+    const d = this.all("SELECT hash FROM devices WHERE substr(hash,1,16)=?", id)[0];
+    if (!d || d.hash === mine) return { error: "this device" };
+    this.sql.exec("DELETE FROM devices WHERE hash=?", d.hash);
+    return { ok: true };
+  }
+  // The way back in after a lost device, only if the owner set ADMIN_CODE in Cloudflare
+  async recover(ip, right, label) {
+    const token = this.newKey(32), hash = await sha(token);
     const now = Date.now(), t = this.all("SELECT * FROM tries WHERE ip=?", ip)[0], live = t && t.until > now;
     if (live && t.n >= 8) return { wait: Math.ceil((t.until - now) / 60000) };
     if (!right) {
@@ -65,14 +103,10 @@ export class Stats extends DurableObject {
       this.sql.exec("INSERT OR REPLACE INTO tries VALUES (?,?,?)", ip, (live ? t.n : 0) + 1, now + 10 * 60000);
       return {};
     }
-    const token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
     this.sql.exec("DELETE FROM tries WHERE ip=?", ip);
-    this.sql.exec("DELETE FROM sessions WHERE until<?", now);
-    this.sql.exec("INSERT INTO sessions VALUES (?,?,?)", await sha(token), code, now + 12 * 3600000);
+    this.sql.exec("INSERT INTO devices VALUES (?,?,?,?)", hash, label, now, now);
     return { token };
   }
-  async session(token, code) { return this.all("SELECT 1 FROM sessions WHERE token=? AND code=? AND until>?", await sha(token), code, Date.now()).length > 0; }
-  async logout(token) { this.sql.exec("DELETE FROM sessions WHERE token=?", await sha(token)); }
 
   // ---- admin data ----
   overview() {
