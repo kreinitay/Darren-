@@ -181,7 +181,7 @@ button.wd:hover{background:#e9e0f5}
 .lv{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.8rem 0}
 .lv button{border:4px solid var(--line);background:#fff;border-radius:1.1rem;padding:.6rem .5rem .65rem;display:grid;gap:.05rem;justify-items:center;line-height:1.2}
 .lv b{font-family:var(--big);font-weight:400;font-size:1.3rem}.lv span{font-weight:700;color:var(--mut)}
-.lv [aria-pressed=true]{background:var(--c);border-color:var(--c);color:#fff}.lv [aria-pressed=true] span{color:#fff}
+@media(max-width:420px){.lv button{padding-inline:.1rem}.lv b{font-size:1.12rem}}.lv [aria-pressed=true]{background:var(--c);border-color:var(--c);color:#fff}.lv [aria-pressed=true] span{color:#fff}
 .cnt{display:flex;align-items:center;gap:.4rem;margin:0 0 1rem;font-weight:700}.cnt span{margin-right:auto}
 .cnt button{border:0;border-radius:.8rem;background:#f1ecf6;font-weight:800;min-width:2.9rem;min-height:2.9rem;padding:0 .4rem}.cnt [aria-pressed=true]{background:var(--ink);color:#fff}
 .tog{display:flex;align-items:center;gap:.7rem;font-weight:700;margin:0 0 1rem;cursor:pointer;min-height:2.6rem}.tog input{width:1.6rem;height:1.6rem;accent-color:var(--green);margin:0}
@@ -190,16 +190,16 @@ button.wd:hover{background:#e9e0f5}
 .clue{background:#fff;border-radius:1.4rem;padding:1rem 1.1rem;font-weight:700;font-size:1.4rem;line-height:1.3;margin:0 auto 1rem;max-width:46rem;text-wrap:balance;min-height:6rem;display:grid;place-content:center;box-shadow:0 .35rem 0 rgba(60,20,0,.16)}.clue.long{font-size:1.25rem}
 .slots,.word{--gap:clamp(3px,1.1vw,10px);display:flex;justify-content:center;gap:var(--gap)}
 .slots{--w:min(3.7rem,calc((100vw - 2rem - var(--gap)*(var(--n) - 1))/var(--n)))}
-.slot{width:var(--w);height:calc(var(--w)*1.3);flex:none;border:0;border-radius:calc(var(--w)*.24);padding:0;background:rgba(120,55,0,.2);box-shadow:inset 0 calc(var(--w)*.07) 0 rgba(90,35,0,.24);display:grid;place-items:center}
-.slot .ch{--s:calc(var(--w)*.94)}.slot:disabled{cursor:default}
-.slots.good .ch{--c:var(--green)!important;animation:hop .45s ease-out}.slots.good .slot:nth-child(2n) .ch{animation-delay:.07s}.slots.good .slot:nth-child(3n) .ch{animation-delay:.13s}
+.hole{width:var(--w);height:calc(var(--w)*1.3);flex:none;border:0;border-radius:calc(var(--w)*.24);padding:0;background:rgba(120,55,0,.2);box-shadow:inset 0 calc(var(--w)*.07) 0 rgba(90,35,0,.24);display:grid;place-items:center}
+.hole .ch{--s:calc(var(--w)*.94)}.hole:disabled{cursor:default}
+.slots.good .ch{--c:var(--green)!important;animation:hop .45s ease-out}.slots.good .hole:nth-child(2n) .ch{animation-delay:.07s}.slots.good .hole:nth-child(3n) .ch{animation-delay:.13s}
 .slots.bad{animation:shake .35s}.slots.bad .ch{--c:var(--red)!important}
 @keyframes hop{40%{transform:translateY(-22%) rotate(-4deg)}}
 .say{min-height:3.4rem;padding:.55rem 0;font-weight:700;font-size:1.15rem;display:flex;flex-wrap:wrap;gap:.2rem 1rem;justify-content:center;align-items:center}
 .say .yes{background:var(--green);color:#fff;border-radius:99px;padding:.3rem 1.1rem;font-family:var(--big);font-weight:400;font-size:1.35rem;animation:pop .3s cubic-bezier(.3,1.6,.6,1)}.say .no{color:#8f0f18}.hurry .say .no{color:var(--ink)}.say b{font-size:1.3rem}
 .tray{--g:clamp(5px,1.7vw,14px);--tw:min(4.5rem,calc((100vw - 2rem - var(--g)*(var(--per) - 1))/var(--per)));display:grid;grid-template-columns:repeat(var(--per),var(--tw));gap:calc(var(--g)*.9) var(--g);justify-content:center}
 .tile{border:0;background:none;padding:0;height:calc(var(--tw)*1.27);display:grid;place-items:center;transition:transform .08s}.tile .ch{--s:var(--tw)}.tile:active{transform:scale(.93)}
-.tile.used .ch{visibility:hidden}.tile.used{background:radial-gradient(ellipse at 50% 88%,rgba(120,55,0,.22) 0 26%,transparent 27%)}.tile:disabled{cursor:default}
+.tile.used .ch{visibility:hidden}.tile.used{background:radial-gradient(closest-side,rgba(120,55,0,.24) 96%,transparent) 50% 94%/52% 11% no-repeat}.tile:disabled{cursor:default}
 .tools{display:flex;justify-content:center;gap:.7rem;margin:1rem auto .4rem}.tools .btn{font-size:1.1rem;min-height:3rem;padding:.7rem 1.1rem .85rem}
 #q-end{margin-top:.6rem;font-size:1.1rem;min-height:3rem;padding:.7rem 1.2rem .85rem}
 #q-crew{justify-content:center;min-height:0;margin:.8rem 0 .2rem}#q-crew .p{background:#fff}#q-crew .done{background:var(--green);color:#fff}
@@ -228,6 +228,7 @@ button.wd:hover{background:#e9e0f5}
 .mine{max-width:32rem;margin:0 auto 1.4rem;text-align:left;display:grid;gap:.5rem}.mine>.big{text-align:center;font-size:2.4rem;margin-bottom:.6rem}.mine h3{font-size:1.4rem}
 .mine>div{background:rgba(255,255,255,.12);border-radius:1rem;padding:.6rem 1rem;display:grid;grid-template-columns:1fr auto;gap:0 1rem;font-size:1.05rem}.mine b{font-size:1.25rem;font-weight:800}.mine span{font-weight:700}.mine div p{grid-column:1/-1}
 .tag{text-wrap:balance}
+.wait p{text-wrap:balance}@media(max-width:480px){.facts{gap:1.1rem}.facts .big{font-size:1.4rem}}
 </style>
 </head>
 <body data-view="home">
@@ -1026,7 +1027,7 @@ function ask(room) {
   $('q-clue').textContent = q.clue; $('q-clue').classList.toggle('long', q.clue.length > 60);
   $('q-slots').style.setProperty('--n', q.size); $('q-tray').style.setProperty('--per', Math.ceil(q.letters.length / 2)); $('q-tray').style.setProperty('--all', q.letters.length);
   $('q-slots').className = 'slots';
-  $('q-slots').innerHTML = Q.slots.map((_, k) => `<button type="button" class="slot" data-k="${k}" aria-label="Box ${k + 1}"${plays ? '' : ' disabled'}></button>`).join('');
+  $('q-slots').innerHTML = Q.slots.map((_, k) => `<button type="button" class="hole" data-k="${k}" aria-label="Box ${k + 1}"${plays ? '' : ' disabled'}></button>`).join('');
   $('q-tray').innerHTML = [...q.letters].map((l, i) => `<button type="button" class="tile" data-i="${i}" aria-label="${l}"${plays ? '' : ' disabled'}>${ch(l, tileColor(i))}</button>`).join('');
   $('q-tools').hidden = !plays; $('q-crew').hidden = !host; $('q-hint').disabled = false;
   $('q-end').hidden = state.mode === 'student'; $('q-end').textContent = state.mode === 'solo' ? 'Show me the answer' : 'End the question';
@@ -1078,7 +1079,7 @@ function empty(k) {
 }
 window.clearSlots = () => { if (!locked()) Q.slots.forEach((_, k) => empty(k)); };
 $('q-tray').addEventListener('click', (e) => { const b = e.target.closest('.tile'); if (b) put(+b.dataset.i); });
-$('q-slots').addEventListener('click', (e) => { const b = e.target.closest('.slot'); if (b) takeBack(+b.dataset.k); });
+$('q-slots').addEventListener('click', (e) => { const b = e.target.closest('.hole'); if (b) takeBack(+b.dataset.k); });
 document.addEventListener('keydown', (e) => {
   if (document.body.dataset.view !== 'quiz' || !$('ask').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   if (/^[a-z]$/i.test(e.key)) { const i = [...Q.letters].findIndex((l, x) => l === e.key.toUpperCase() && !Q.slots.includes(x)); if (i >= 0) put(i); }

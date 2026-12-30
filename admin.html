@@ -39,12 +39,12 @@ input{font:700 1.2rem Rubik,sans-serif;width:100%;padding:.9rem 1rem;border:3px 
 .games{display:grid;gap:.8rem;margin-bottom:1.4rem}
 .game{display:block;width:100%;text-align:left;font:inherit;color:inherit;border:3px solid var(--line);border-radius:1.2rem;background:#fff;padding:.9rem 1.1rem;cursor:pointer}.game:hover{border-color:var(--ink)}
 .gtop{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .8rem;margin-bottom:.45rem}.gtop b{font-size:1.15rem}
-.pl{display:grid;grid-template-columns:minmax(0,1fr) auto 4rem;gap:.8rem;padding:.2rem 0}.pl>span:first-child{overflow-wrap:anywhere;font-weight:700}.pl b{text-align:right;font-variant-numeric:tabular-nums}
+.pl{display:grid;grid-template-columns:minmax(0,1fr) auto 3rem;gap:.6rem;padding:.2rem 0}.pl>span:first-child,.an b:first-child,td:first-child{text-align:left}.pl>span:first-child{overflow-wrap:anywhere;font-weight:700}.pl b{text-align:right;font-variant-numeric:tabular-nums}
 .dtop{display:flex;align-items:center;gap:1rem;margin-bottom:1.4rem}.dtop h2{font-size:1.6rem;margin-bottom:.3rem}
 .cl{margin:-.4rem 0 .6rem;max-width:44rem}
 .an{display:grid;grid-template-columns:minmax(5rem,11rem) minmax(0,1fr) auto;gap:.8rem;border-top:2px solid var(--line);padding:.5rem 0;align-items:center}.an b{overflow-wrap:anywhere}.an.yes span{color:#07602f;font-weight:700}.an.no span{color:#a5141e;font-weight:700}
 .hard{display:flex;justify-content:space-between;gap:1.2rem;border-top:2px solid var(--line);padding:.6rem 0}.hard p{margin:0}.hard b{font-size:1.1rem;margin-right:.3rem}.hard>span{flex:none;font-weight:700;color:#a5141e}
-.sm{font-size:.95rem}.dev{display:flex;flex-wrap:wrap;gap:.2rem 1rem;align-items:center;font-weight:700;padding:.3rem 0}.dev .mut{font-weight:500}
+.x{border:0;background:#f1ecf5;color:#a5141e;font:700 1.3rem/1 Rubik,sans-serif;border-radius:.6rem;width:2.4rem;height:2.4rem;cursor:pointer}.x:hover{background:#ffdfe1}.sm{font-size:.95rem}.dev{display:flex;flex-wrap:wrap;gap:.2rem 1rem;align-items:center;font-weight:700;padding:.3rem 0}.dev .mut{font-weight:500}
 summary{font-weight:700;cursor:pointer;padding:.6rem 0;font-size:1.1rem}h4{margin:1.2rem 0 .5rem;font-size:1.05rem}#add{margin-top:.7rem}
 @media(max-width:720px){.hard{display:block}.an{grid-template-columns:minmax(0,1fr) auto;gap:.1rem .8rem}.an span{grid-column:1/-1;grid-row:2}td,th{padding-left:.35rem;padding-right:.35rem}.btn{font-size:1rem;padding:.7rem .95rem .85rem}}
 </style>
@@ -120,8 +120,8 @@ const views = {
   Data() {
     if (!data) return none("Loading");
     return `<div class="card"><h3>Hard questions</h3>${data.missed.length ? data.missed.map((q) => `<div class="hard"><p><b>${esc(q.word)}</b> ${esc(q.clue)}</p><span>${q.wrong} of ${q.asked} got it wrong</span></div>`).join("") : none("No wrong answers yet.")}</div>
-    <div class="card"><h3>Players</h3>${data.players.length ? `<table><thead><tr><th>Name</th><th class="n">Games</th><th class="n">Right</th><th>Level</th><th></th></tr></thead><tbody>${data.players.map((p) =>
-      `<tr><td dir="auto">${esc(p.name)}</td><td class="n">${p.games}</td><td class="n">${p.right}%</td><td>${LEVEL[p.level]?.[0] || ""}</td><td class="n"><button class="link sm" data-del="player" data-id="${esc(p.key)}" data-name="${esc(p.name)} and all their answers">Delete</button></td></tr>`).join("")}</tbody></table>` : none("Nobody played the new game yet.")}</div>
+    <div class="card"><h3>Players</h3>${data.players.length ? `<table><thead><tr><th>Name</th><th class="n">Games</th><th class="n">Right</th><th>Level</th><th aria-label="Delete"></th></tr></thead><tbody>${data.players.map((p) =>
+      `<tr><td dir="auto">${esc(p.name)}</td><td class="n">${p.games}</td><td class="n">${p.right}%</td><td>${LEVEL[p.level]?.[0] || ""}</td><td class="n"><button class="x" title="Delete" aria-label="Delete ${esc(p.name)}" data-del="player" data-id="${esc(p.key)}" data-name="${esc(p.name)} and all their answers">&times;</button></td></tr>`).join("")}</tbody></table>` : none("Nobody played the new game yet.")}</div>
     <details class="card"><summary>Devices, download and delete</summary>
       <h4>Devices that can open this page</h4>${devices.map((d) => `<div class="dev"><span>${esc(d.label)}${d.mine ? " (this one)" : ""}</span><span class="mut">${when(d.last)}</span>${d.mine ? "" : `<button class="link sm" data-drop="${esc(d.id)}" data-name="${esc(d.label)}">Remove</button>`}</div>`).join("")}
       <div id="add"><button class="btn sun" data-do="invite">Add a device</button></div>
@@ -135,13 +135,13 @@ function draw() {
 // The answers of one game, question by question
 async function openGame(id) {
   const { game: g, plays } = await api("game?id=" + encodeURIComponent(id)); if (!g) return load();
-  const line = (name, mark, wrote, pts) => `<div class="an ${mark ? "yes" : "no"}"><b dir="auto">${esc(name)}</b><span dir="auto">${wrote}</span><b>${pts}</b></div>`;
+  const line = (name, mark, wrote, pts) => `<div class="an ${mark === null ? "" : mark ? "yes" : "no"}"><b dir="auto">${esc(name)}</b><span dir="auto">${wrote}</span><b>${pts}</b></div>`;
   const body = plays ? [...new Set(plays.map((p) => p.round))].map((n) => { const ps = plays.filter((p) => p.round === n);
       return `<div class="card"><h3>Round ${n}, letter ${esc(ps[0].letter)}</h3>${ps.map((p) => `<div class="an"><b dir="auto">${esc(p.name)}</b><span>${CATS.map((c, i) => chip(p["w" + i], p["p" + i])).join("")}</span><b>${p.total}</b></div>`).join("")}</div>`; }).join("")
     : g.questions.map(([, word, clue], i) => `<div class="card"><h3>${i + 1}. ${esc(word)}</h3><p class="cl">${esc(clue)}</p>${g.players.filter((p) => !p.answers[i]?.away).map((p) => { const a = p.answers[i] || { wrong: [] };
       const tries = a.wrong.map(esc).join(", ");
       return line(p.name, a.ok, (a.ok ? "Right" + (tries ? `, first wrote ${tries}` : "") : tries ? `Wrote ${tries}` : "No answer") + (a.hint ? ", used the hint" : ""), a.pts || 0); }).join("")}</div>`).join("");
-  const board = plays ? "" : `<div class="card">${[...g.players].sort((a, b) => b.score - a.score).map((p) => line(p.name, true, `${p.answers.filter((a) => a.ok).length} of ${p.answers.filter((a) => !a.away).length} right`, p.score)).join("")}</div>`;
+  const board = plays ? "" : `<div class="card">${[...g.players].sort((a, b) => b.score - a.score).map((p) => line(p.name, null, `${p.answers.filter((a) => a.ok).length} of ${p.answers.filter((a) => !a.away).length} right`, p.score)).join("")}</div>`;
   detail = `<div class="dtop"><button class="btn" data-do="back">Back</button><div><h2>${when(g.at)}</h2>${level(g.level)} <span class="mut">${g.solo ? "alone" : "class"}</span></div></div>${board}${body}
     <button class="btn red" data-del="game" data-id="${esc(id)}" data-name="this game">Delete this game</button>`;
   draw(); scrollTo(0, 0);
