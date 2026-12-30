@@ -2,9 +2,6 @@
 import { DurableObject } from "cloudflare:workers";
 import page from "./index.html";
 import adminPage from "./admin.html";
-import nextFrames from "./frames.html";
-import nextAdmin from "./nextadmin.html";
-import nextPage from "./next.html"; // a preview of the new look, removed when it is done
 import qrCode from "./qr.txt"; // draws QR codes: github.com/kazuhikoarase/qrcode-generator, MIT licence
 export { Stats } from "./stats.js";
 export { Quiz } from "./quiz.js";
@@ -105,9 +102,6 @@ export default {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/admin/")) return admin(req, env, url);
     if (/^\/admin\/?$/.test(url.pathname)) return html(adminPage, { "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
-    if (url.pathname === "/next-frames") return html(nextFrames, { "x-robots-tag": "noindex" });
-    if (url.pathname === "/next-admin") return html(nextAdmin, { "x-robots-tag": "noindex" });
-    if (url.pathname === "/next") return html(nextPage, { "x-robots-tag": "noindex" });
     if (url.pathname === "/qr.js") return new Response(qrCode, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" } });
     if (url.pathname === "/api/solo" && req.method === "POST") {
       const id = await idOf(req.headers.get("x-key")), b = await small(req);
