@@ -138,6 +138,22 @@
     button:focus-visible, select:focus-visible { outline:4px solid #ffd23f; outline-offset:3px; }
     @media (prefers-reduced-motion:reduce){ *{animation-duration:.01s !important; animation-iteration-count:1 !important} }
 
+    #submit-early-btn:disabled { opacity:1; background:#dfe8fb; color:#46557a; }
+
+    /* On a phone each player is a small block, so the points are always in view */
+    @media (max-width:639px) {
+      #view-results table { min-width:0; } #view-results thead { display:none; }
+      #results-table-body tr { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px 6px; padding:14px 0; align-items:center; }
+      #results-table-body tr:first-child { padding-top:0; } #results-table-body tr:last-child { padding-bottom:0; }
+      #results-table-body td { padding:0; order:2; grid-column:span 2; min-width:0; }
+      #results-table-body td:first-child { order:0; font-size:17px; overflow:hidden; text-overflow:ellipsis; }
+      #results-table-body td:nth-child(n+6) { order:1; grid-column:span 1; }
+      #results-table-body td:last-child::after { content:' pts'; font-size:12px; }
+      #results-table-body td > * { max-width:calc(100% - 26px); overflow-wrap:anywhere; vertical-align:middle; }
+      #results-table-body td:nth-child(2)::before { content:'👤 '; } #results-table-body td:nth-child(3)::before { content:'🌍 '; }
+      #results-table-body td:nth-child(4)::before { content:'🌿 '; } #results-table-body td:nth-child(5)::before { content:'🐾 '; }
+    }
+
     /* Smooth input focus */
     input:focus {
       outline: none;
