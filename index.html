@@ -438,6 +438,7 @@ async function call(path, method, body) {
     const r = await fetch('/api/' + path, { method, headers: { 'content-type': 'application/json', 'x-key': myKey }, body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
     if (j.now) clockOffset = j.now - Date.now();
+    if (method !== 'GET') setTimeout(() => lookNow(), 0);
     return { ok: r.ok, status: r.status, ...j };
   } catch { return { ok: false, status: 0 }; }
 }
@@ -465,27 +466,38 @@ async function updateDoc(code, patch) {
     await new Promise(res => setTimeout(res, 400 * (i + 1)));
   }
 }
+// Live updates. Some school networks block live connections: then the page asks the server again and again instead.
+let lookNow = () => {}; // after a tap, don't wait for the next turn
 function onSnapshot(code, cb) {
-  let ws, dead = false, tries = 0, retry;
-  const ping = setInterval(() => { if (ws?.readyState === 1) ws.send('ping'); }, 20000);
+  const path = `${state.game === 'quiz' ? 'quiz' : 'room'}/${code}`;
+  let ws, dead = false, tries = 0, retry, heard = Date.now(), last = '';
+  const show = (m) => {
+    clockOffset = m.now - Date.now();
+    const text = JSON.stringify(m.room); if (dead || text === last) return; last = text;
+    cb({ exists: () => !!m.room, data: () => m.room });
+  };
+  const live = () => ws?.readyState === 1 && ws.works;
   const open = () => {
     clearTimeout(retry);
     if (dead || (ws && ws.readyState < 2)) return;
-    const sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${state.game === "quiz" ? "quiz" : "room"}/${code}/live`);
-    sock.onmessage = (e) => {
-      if (dead || e.data === 'pong') return;
-      tries = 0;
-      const m = JSON.parse(e.data);
-      clockOffset = m.now - Date.now();
-      cb({ exists: () => !!m.room, data: () => m.room });
-    };
-    sock.onclose = () => { if (!dead && ws === sock) retry = setTimeout(open, Math.min(5000, 400 * 2 ** tries++)); };
+    let sock; try { sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${path}/live`); } catch { return; }
+    sock.onmessage = (e) => { sock.works = true; tries = 0; heard = Date.now(); if (!dead && e.data !== 'pong') show(JSON.parse(e.data)); };
+    sock.onclose = () => { if (!dead && ws === sock) retry = setTimeout(open, Math.min(15000, 400 * 2 ** tries++)); };
   };
+  // "pong" shows that the line is still open. If it goes quiet, a new one is opened.
+  const ping = setInterval(() => { if (ws?.readyState === 1) { if (Date.now() - heard > 45000) ws.close(); else ws.send('ping'); } }, 15000);
+  const since = Date.now(); let asking = false;
+  const look = async (now) => {
+    if (dead || asking || live() || (!now && Date.now() - since < 1200) || document.visibilityState === 'hidden') return;
+    asking = true; const r = await call(path, 'GET'); asking = false;
+    if (live()) return;
+    if (r.room) show(r); else if (r.status === 404) show({ now: r.now || now(), room: null });
+  };
+  const poll = setInterval(() => look(), 1200); lookNow = () => look(true);
   const wake = () => { if (document.visibilityState === 'visible') open(); };
-  document.addEventListener('visibilitychange', wake);
-  window.addEventListener('online', wake);
+  document.addEventListener('visibilitychange', wake); window.addEventListener('online', wake);
   open();
-  return () => { dead = true; clearInterval(ping); clearTimeout(retry); document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake); ws?.close(); };
+  return () => { dead = true; clearInterval(ping); clearInterval(poll); clearTimeout(retry); document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake); ws?.close(); };
 }
 
 // ---------------- THE GAME ----------------
