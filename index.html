@@ -152,6 +152,23 @@
   <!-- Toast Banner Container (No alert() used!) -->
   <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md flex flex-col gap-2"></div>
 
+  <!-- Name question at the start, and the admin question -->
+  <div id="ask" class="hidden fixed inset-0 z-40 bg-[#14213d]/70 items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+    <form id="ask-name" class="game-card animate-pop rounded-3xl p-6 sm:p-8 w-full max-w-sm text-center" onsubmit="saveMyName(event)">
+      <h2 id="ask-title" class="font-display text-3xl text-slate-900 mb-1">What's your name?</h2>
+      <p class="text-slate-600 text-sm font-semibold mb-4">A nickname is fine.</p>
+      <input id="ask-input" type="text" maxlength="16" autocomplete="off" required aria-label="Your name" placeholder="e.g. Maya" class="w-full text-center text-xl font-bold py-3.5 px-4 rounded-2xl border-2 border-slate-200 text-slate-900 placeholder-slate-400 mb-4" />
+      <button class="btn-3d btn-emerald w-full py-3.5 rounded-2xl text-white font-display text-xl">Let's play</button>
+      <p class="text-xs font-semibold text-slate-500 mt-5">Your name, words and points are saved for the teacher.</p>
+    </form>
+    <div id="ask-admin" class="hidden game-card animate-pop rounded-3xl p-6 sm:p-8 w-full max-w-sm text-center">
+      <h2 class="font-display text-3xl text-slate-900 mb-1">Are you the admin?</h2>
+      <p class="text-slate-600 text-sm font-semibold mb-5">Do you want to open the admin page and see the data? You need the admin code.</p>
+      <a href="/admin" class="btn-3d btn-indigo block w-full py-3.5 rounded-2xl text-white font-display text-xl mb-3.5">Yes, open it</a>
+      <button type="button" onclick="closeAsk()" class="btn-3d btn-amber w-full py-3.5 rounded-2xl font-display text-xl">No, just play</button>
+    </div>
+  </div>
+
   <!-- Top Utility Header -->
   <header class="w-full max-w-5xl mx-auto px-4 pt-4 pb-2 flex items-center justify-between text-white">
     <button onclick="goHomeConfirm()" class="flex items-center gap-2 group focus:outline-none">
@@ -228,8 +245,14 @@
           </button>
         </div>
 
+        <!-- Who is playing -->
+        <div class="mt-6 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm font-bold text-slate-600">
+          <button type="button" id="my-name-btn" onclick="askName()" class="hidden underline underline-offset-4 decoration-2 decoration-slate-300 py-1.5"></button>
+          <a id="admin-link" href="/admin" class="hidden underline underline-offset-4 decoration-2 decoration-slate-300 text-indigo-600 py-1.5">Admin page</a>
+        </div>
+
         <!-- Connection Status -->
-        <div id="conn-status" class="mt-6 inline-flex items-center gap-2 text-xs font-semibold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
+        <div id="conn-status" class="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
           <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse" id="conn-dot"></span>
           <span id="conn-text">Connecting to classroom sync...</span>
         </div>
@@ -254,11 +277,7 @@
               class="w-full text-center font-display text-4xl font-bold tracking-[0.25em] uppercase py-3.5 px-4 rounded-2xl border-2 border-slate-200 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 text-slate-900 placeholder-slate-300 transition" required />
           </div>
 
-          <div>
-            <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">Your Nickname</label>
-            <input id="join-name-input" type="text" maxlength="16" autocomplete="off" placeholder="e.g. Maya, Daniel..."
-              class="w-full text-lg font-bold py-3.5 px-4 rounded-2xl border-2 border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 text-slate-900 placeholder-slate-400 transition" required />
-          </div>
+          <p class="text-center text-sm font-bold text-slate-600">Playing as <span id="join-as" class="text-indigo-600"></span>. <button type="button" onclick="askName()" class="underline underline-offset-4 decoration-2 decoration-slate-300 py-1.5">Change</button></p>
 
           <button id="join-submit-btn" type="submit" class="btn-3d btn-emerald w-full py-4 rounded-2xl text-white font-display text-xl font-bold mt-2">
             Enter Lobby →
@@ -297,7 +316,7 @@
                   Copy Join Link
                 </button>
                 <p id="host-qr-warning" class="hidden mt-2.5 text-[11px] leading-snug text-amber-300 bg-amber-500/15 border border-amber-400/30 rounded-xl px-3 py-1.5 max-w-[260px]">
-                  Preview/local link detected — host this file online (e.g., Netlify) so students' phones can open the scanned QR code.
+                  Preview/local link detected — open the game's real address so students' phones can open the QR code.
                 </p>
               </div>
             </div>
@@ -627,6 +646,64 @@
       return () => { dead = true; clearInterval(ping); clearTimeout(retry); document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake); ws?.close(); };
     }
 
+    // ---------------- WHO IS PLAYING ----------------
+    const nameBox = {
+      get() { try { return localStorage.getItem('lr_name') || ''; } catch { return ''; } },
+      set(v) { try { localStorage.setItem('lr_name', v); } catch {} }
+    };
+    // True for Darren, Dareen and names one letter away from them
+    function isAdminName(name) {
+      const near = (a, b) => {
+        if (a[0] !== b[0] || Math.abs(a.length - b.length) > 1) return false;
+        let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+        for (let i = 1; i <= a.length; i++) {
+          const next = [i];
+          for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+          row = next;
+        }
+        return row[b.length] <= 1;
+      };
+      const words = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^\p{L}]+/u).filter(w => w.length > 3);
+      return words.some(w => ['darren', 'dareen', 'daren', 'darin', 'דארין', 'דרין', 'דארן', 'دارين'].some(a => near(w, a)));
+    }
+    function showAsk(which) {
+      const box = document.getElementById('ask');
+      box.classList.replace('hidden', 'flex');
+      document.getElementById('ask-name').classList.toggle('hidden', which !== 'name');
+      document.getElementById('ask-admin').classList.toggle('hidden', which !== 'admin');
+    }
+    function showMyName() {
+      const name = nameBox.get(), btn = document.getElementById('my-name-btn');
+      document.getElementById('join-as').textContent = name;
+      btn.textContent = `Playing as ${name}. Change`;
+      btn.classList.toggle('hidden', !name);
+      document.getElementById('admin-link').classList.toggle('hidden', !isAdminName(name));
+    }
+    window.closeAsk = () => document.getElementById('ask').classList.replace('flex', 'hidden');
+    window.askName = () => {
+      document.getElementById('ask-input').value = nameBox.get();
+      showAsk('name');
+      setTimeout(() => document.getElementById('ask-input').focus(), 100);
+    };
+    window.saveMyName = (e) => {
+      e.preventDefault();
+      const name = document.getElementById('ask-input').value.trim();
+      if (!name) return;
+      nameBox.set(name);
+      showMyName();
+      askAdmin();
+    };
+    function askAdmin() {
+      store.set('lr_asked', '1');
+      if (isAdminName(nameBox.get())) showAsk('admin'); else closeAsk();
+    }
+    function startAsk() {
+      showMyName();
+      if (store.get('lr_last') && nameBox.get()) return;
+      if (!nameBox.get()) askName();
+      else if (!store.get('lr_asked')) askAdmin();
+    }
+
     // ---------------- CONFIG & GLOBALS ----------------
     const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
     const CATEGORIES = ["name", "place", "plant", "animal"];
@@ -723,13 +800,9 @@
           document.getElementById('view-join')?.classList.remove('hidden');
         }
         const codeInput = document.getElementById('join-code-input');
-        const nameInput = document.getElementById('join-name-input');
         if (codeInput) {
           codeInput.value = roomParam;
           codeInput.classList.add('bg-indigo-50', 'border-indigo-400');
-        }
-        if (nameInput) {
-          setTimeout(() => nameInput.focus(), 150);
         }
       }
     }
@@ -868,7 +941,7 @@
     window.openJoinView = () => {
       document.getElementById('join-code-input').value = '';
       showView('view-join');
-      setTimeout(() => document.getElementById('join-code-input').focus(), 100);
+      if (nameBox.get()) setTimeout(() => document.getElementById('join-code-input').focus(), 100);
     };
 
     // ---------------- HOST FLOW ----------------
@@ -885,6 +958,7 @@
 
       const initialRoom = {
         code: state.roomCode,
+        hostName: nameBox.get(),
         hostId: state.myId,
         status: 'lobby', // lobby | playing | results | finished
         round: 1,
@@ -995,8 +1069,9 @@
         return;
       }
       const code = document.getElementById('join-code-input').value.trim().toUpperCase();
-      const name = document.getElementById('join-name-input').value.trim();
-      if (code.length !== 4 || !name) return;
+      const name = nameBox.get();
+      if (!name) return askName();
+      if (code.length !== 4) return;
 
       const btn = document.getElementById('join-submit-btn');
       btn.disabled = true;
@@ -1017,7 +1092,6 @@
         state.mode = 'student';
         state.roomCode = code;
         state.myName = name;
-
         await updateDoc(ref, {
           [`players.${state.myId}`]: {
             name,
@@ -1050,6 +1124,7 @@
       state.mode = 'solo';
       state.soloRound = 1;
       state.soloTotalScore = 0;
+      state.soloGame = Date.now().toString(36);
       state.usedLetters = [];
       state.durationSec = 60;
       launchSoloRound();
@@ -1096,6 +1171,10 @@
       }).join('');
 
       state.soloTotalScore += roundPts;
+      if (Object.values(answers).some(Boolean)) fetch('/api/solo', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-key': myKey },
+        body: JSON.stringify({ name: nameBox.get(), letter: state.selectedLetter, answers, round: state.soloRound, game: state.soloGame })
+      }).catch(() => {});
       document.getElementById('results-letter').textContent = state.selectedLetter;
       document.getElementById('results-round-num').textContent = state.soloRound;
       document.getElementById('results-stop-reason').textContent = reason;
@@ -1599,6 +1678,7 @@
 
     window.addEventListener('DOMContentLoaded', () => {
       populateLetterSelect();
+      startAsk();
       initSync();
     });
   </script>

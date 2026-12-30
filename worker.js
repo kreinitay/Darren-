@@ -1,6 +1,9 @@
-// Letter Rush: serves the page and keeps every room in sync.
+// Letter Rush: serves the page, keeps every room in sync and saves the results.
 import { DurableObject } from "cloudflare:workers";
 import page from "./index.html";
+import adminPage from "./admin.html";
+export { Stats } from "./stats.js";
+import { CATS, cleanName, scoreRound, sha } from "./stats.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const json = (data, status = 200) => Response.json({ now: Date.now(), ...data }, { status, headers: { "cache-control": "no-store" } });
@@ -12,9 +15,62 @@ async function idOf(key) {
   return "p" + [...h.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const stats = (env) => env.STATS.get(env.STATS.idFromName("main"));
+const html = (body, extra) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff", ...extra } });
+
+// A small JSON body, or null
+async function small(req) {
+  const text = await req.text();
+  if (text.length > 4000) return null;
+  try { const b = JSON.parse(text); return b && typeof b === "object" ? b : null; } catch { return null; }
+}
+
+// Only the admin code opens these. The code is a Cloudflare secret, never in this repo.
+async function admin(req, env, url) {
+  const code = String(env.ADMIN_CODE || "").trim();
+  if (code.length < 8) return json({ error: "no code" }, 503);
+  const db = stats(env), codeHash = await sha("code:" + code), path = url.pathname.slice("/api/admin/".length);
+  const cookie = (v, age) => ({ "set-cookie": `lr_admin=${v}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}` });
+  const reply = (data, status, extra) => { const r = json(data, status); for (const [k, v] of Object.entries(extra || {})) r.headers.set(k, v); return r; };
+  // Another site can't set this header, so it can't act as the admin.
+  if (req.method === "POST" && req.headers.get("x-admin") !== "1") return json({ error: "header" }, 403);
+
+  if (path === "login" && req.method === "POST") {
+    const ip = await sha("ip:" + (req.headers.get("cf-connecting-ip") || "local"));
+    const typed = await sha("code:" + String((await small(req))?.code || "").trim());
+    const res = await db.login(ip, typed === codeHash, codeHash);
+    if (res.wait) return json({ error: "wait", minutes: res.wait }, 429);
+    return res.token ? reply({ ok: true }, 200, cookie(res.token, 12 * 3600)) : json({ error: "wrong" }, 401);
+  }
+  const token = (req.headers.get("cookie") || "").match(/(?:^|;\s*)lr_admin=([0-9a-f]{64})/)?.[1];
+  if (!token || !(await db.session(token, codeHash))) return json({ error: "login" }, 401);
+
+  if (req.method === "GET") {
+    if (path === "data") return json(await db.overview());
+    if (path === "game") return json(await db.game(url.searchParams.get("id") || ""));
+    if (path === "player") return json(await db.player(url.searchParams.get("key") || ""));
+    if (path === "csv") return new Response(await db.csv(), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="letter-rush-data.csv"', "cache-control": "no-store" } });
+  }
+  if (req.method === "POST") {
+    if (path === "logout") { await db.logout(token); return reply({ ok: true }, 200, cookie("", 0)); }
+    if (path === "delete") { const b = await small(req); return json(await db.remove(b?.kind, String(b?.id || ""))); }
+  }
+  return json({ error: "not found" }, 404);
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/api/admin/")) return admin(req, env, url);
+    if (/^\/admin\/?$/.test(url.pathname)) return html(adminPage, { "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
+    if (url.pathname === "/api/solo" && req.method === "POST") {
+      const id = await idOf(req.headers.get("x-key")), b = await small(req);
+      if (!id || !b || !/^[A-Z]$/.test(b.letter)) return json({ error: "bad" }, 400);
+      const answers = {};
+      for (const c of CATS) answers[c] = String(b.answers?.[c] || "").slice(0, 40);
+      await stats(env).solo(id, cleanName(b.name), b.letter, answers, Math.max(1, Math.min(999, Number(b.round) | 0)), String(b.game || "").replace(/[^0-9a-z]/gi, "").slice(0, 16));
+      return json({ ok: true });
+    }
     if (url.pathname === "/api/hello") {
       const id = await idOf(req.headers.get("x-key"));
       return id ? json({ id }) : json({ error: "key" }, 400);
@@ -22,7 +78,7 @@ export default {
     const m = url.pathname.match(/^\/api\/room\/([A-Z0-9]{4})(\/live)?$/);
     if (m) return env.ROOM.get(env.ROOM.idFromName(m[1])).fetch(req);
     if (url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
-    return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
+    return html(page);
   },
 };
 
@@ -56,7 +112,7 @@ export class Room extends DurableObject {
       if (this.room) return json({ error: "taken" }, 409);
       this.room = {
         code: String(body.code).slice(0, 4), hostId: id, status: "lobby", round: 1,
-        letter: /^[A-Z]$/.test(body.letter) ? body.letter : "A", usedLetters: [], durationSec: 60,
+        letter: /^[A-Z]$/.test(body.letter) ? body.letter : "A", usedLetters: [], durationSec: 60, hostName: cleanName(body.hostName),
         roundEndsAt: null, stoppedBy: null, players: {}, submissions: {}, overrides: {}, createdAt: Date.now(),
       };
       await this.save();
@@ -64,8 +120,12 @@ export class Room extends DurableObject {
     }
     if (req.method === "PATCH") {
       if (!this.room) return json({ error: "no room" }, 404);
+      // The round is over for good when the teacher goes on, so it is saved just before that.
+      const before = this.room.status === "results" && id === this.room.hostId && (body.status === "playing" || body.status === "finished") ? structuredClone(this.room) : null;
       const bad = id === this.room.hostId ? this.hostPatch(body) : this.playerPatch(id, body);
       if (bad) return json({ error: bad }, 403);
+      if (before) this.ctx.waitUntil(this.record({ ...before, finished: this.room.status === "finished" }));
+      this.room.kept = this.room.status !== "results";
       await this.save();
       return json({});
     }
@@ -115,7 +175,9 @@ export class Room extends DurableObject {
   async save() {
     await this.ctx.storage.put("room", this.room);
     // The server ends the round by itself, also when the teacher's screen is asleep.
-    await this.ctx.storage.setAlarm(this.room.status === "playing" ? this.room.roundEndsAt + 1000 : Date.now() + DAY);
+    // Results are saved after 15 quiet seconds, in case nobody presses Next.
+    const r = this.room;
+    await this.ctx.storage.setAlarm(r.status === "playing" ? r.roundEndsAt + 1000 : r.status === "results" && !r.kept ? Date.now() + 15000 : Date.now() + DAY);
     this.send();
   }
 
@@ -124,11 +186,30 @@ export class Room extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) { try { ws.send(msg); } catch {} }
   }
 
+  async record(room) {
+    const rows = scoreRound(room);
+    if (!rows.length) return true;
+    const game = { id: `${room.code}-${room.createdAt}`, code: room.code, host: room.hostName || "Teacher", startedAt: room.createdAt, finished: !!room.finished };
+    for (let i = 0; i < 4; i++) {
+      try { await stats(this.env).saveRound(game, { round: room.round, letter: room.letter, stoppedBy: room.stoppedBy || "" }, rows); return true; }
+      catch { await new Promise((ok) => setTimeout(ok, 500 * (i + 1))); }
+    }
+    return false;
+  }
+
   async alarm() {
+    if (this.room?.status === "results" && !this.room.kept) {
+      const done = await this.record(this.room);
+      if (this.room.status !== "results") return; // the teacher went on meanwhile
+      this.room.kept = done;
+      await this.ctx.storage.put("room", this.room);
+      return this.ctx.storage.setAlarm(Date.now() + (done ? DAY : 60000));
+    }
     if (this.room?.status === "playing") {
       if (Date.now() < this.room.roundEndsAt) return this.ctx.storage.setAlarm(this.room.roundEndsAt + 1000);
       this.room.status = "results";
       this.room.stoppedBy = "Time's up!";
+      this.room.kept = false;
       return this.save();
     }
     this.room = null; // a day with no play: the room is deleted
